@@ -1,7 +1,7 @@
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "@remix-run/node";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo, useEffect } from "react";
 import { json } from "@remix-run/node";
-import { useLoaderData, useSubmit, useNavigation } from "@remix-run/react";
+import { useLoaderData, useSubmit, useNavigation, useActionData } from "@remix-run/react";
 import {
   Page,
   Layout,
@@ -16,6 +16,8 @@ import {
   InlineStack,
   Pagination,
   Filters as PolarisFilters,
+  TextField,
+  Toast,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 
@@ -128,19 +130,35 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   );
 
   const responseJson = await response.json();
-  return json({ status: "success", data: responseJson });
+  const userErrors = responseJson.data?.metafieldsSet?.userErrors || [];
+
+  if (userErrors.length > 0) {
+    return json({ status: "error", message: userErrors[0].message || "Failed to save configuration" });
+  }
+
+  return json({ status: "success", message: "Filter configuration saved" });
 };
 
 export default function Filters() {
   const { definitions, collections, pageInfo, query } = useLoaderData<typeof loader>();
+  const actionData = useActionData<typeof action>();
   const submit = useSubmit();
   const navigation = useNavigation();
   
   const [selectedCollection, setSelectedCollection] = useState<any>(null);
-  const [selectedFilters, setSelectedFilters] = useState<Set<string>>(new Set());
+  const [selectedFilters, setSelectedFilters] = useState<Record<string, string>>({});
   const [queryValue, setQueryValue] = useState(query);
+  const [toastActive, setToastActive] = useState(false);
+  const [toastContent, setToastContent] = useState("");
+  const [toastError, setToastError] = useState(false);
 
   const isLoading = navigation.state === "submitting";
+
+  const definitionByKey = useMemo(() => {
+    return new Map<string, string>(
+      definitions.map((def: any) => [String(def.key), String(def.name)])
+    );
+  }, [definitions]);
 
   // Debounced search submit
   const handleSearchChange = useCallback((value: string) => {
@@ -171,7 +189,7 @@ export default function Filters() {
     setSelectedCollection(collection);
     
     // Parse existing config
-    let currentConfig: string[] = [];
+    let currentConfig: any[] = [];
     if (collection.filterConfig?.value) {
       try {
         currentConfig = JSON.parse(collection.filterConfig.value);
@@ -179,30 +197,70 @@ export default function Filters() {
         console.error("Failed to parse config", e);
       }
     }
-    setSelectedFilters(new Set(currentConfig));
+
+    const nextFilters: Record<string, string> = {};
+    if (Array.isArray(currentConfig)) {
+      currentConfig.forEach((item) => {
+        if (typeof item === "string") {
+          nextFilters[item] = (definitionByKey.get(item) ?? String(item)) as string;
+        } else if (item?.key) {
+          nextFilters[item.key] =
+            item.label || definitionByKey.get(item.key) || String(item.key);
+        }
+      });
+    }
+
+    setSelectedFilters(nextFilters);
   };
 
-  const toggleFilter = (key: string) => {
-    const newFilters = new Set(selectedFilters);
-    if (newFilters.has(key)) {
-      newFilters.delete(key);
+  const toggleFilter = (key: string, defaultLabel: string) => {
+    const nextFilters = { ...selectedFilters };
+    if (Object.prototype.hasOwnProperty.call(nextFilters, key)) {
+      delete nextFilters[key];
     } else {
-      newFilters.add(key);
+      nextFilters[key] = defaultLabel;
     }
-    setSelectedFilters(newFilters);
+    setSelectedFilters(nextFilters);
+  };
+
+  const updateLabel = (key: string, label: string) => {
+    setSelectedFilters((prev) => ({
+      ...prev,
+      [key]: label,
+    }));
   };
 
   const saveConfig = () => {
     if (!selectedCollection) return;
 
+    const payload = Object.entries(selectedFilters).map(([key, label]) => ({
+      key,
+      label: label || definitionByKey.get(key) || key,
+    }));
+
     submit({
       collectionId: selectedCollection.id,
-      selectedFilters: JSON.stringify(Array.from(selectedFilters))
+      selectedFilters: JSON.stringify(payload)
     }, { method: "post" });
   };
 
+  useEffect(() => {
+    if (actionData?.status) {
+      setToastContent(actionData.message || "Saved");
+      setToastError(actionData.status === "error");
+      setToastActive(true);
+    }
+  }, [actionData]);
+
   return (
     <Page title="Collection Filter Manager" fullWidth>
+      {toastActive && (
+        <Toast
+          content={toastContent}
+          error={toastError}
+          onDismiss={() => setToastActive(false)}
+        />
+      )}
       <Layout>
         <Layout.Section variant="oneThird">
           <Card>
@@ -287,19 +345,36 @@ export default function Filters() {
                       {definitions.length === 0 ? (
                         <Text as="p" tone="subdued">No product metafield defintions found. Create them in Shopify Admin &gt; Settings &gt; Custom Data.</Text>
                       ) : (
-                        definitions.map((def: any) => (
-                          <Checkbox
-                            key={def.id}
-                            label={
-                              <InlineStack gap="200">
-                                <Text as="span" fontWeight="bold">{def.name}</Text>
-                                <Text as="span" tone="subdued">({def.namespace}.{def.key})</Text>
-                              </InlineStack>
-                            }
-                            checked={selectedFilters.has(def.key)}
-                            onChange={() => toggleFilter(def.key)}
-                          />
-                        ))
+                        definitions.map((def: any) => {
+                          const isSelected = Object.prototype.hasOwnProperty.call(selectedFilters, def.key);
+                          const labelValue = selectedFilters[def.key] ?? def.name;
+
+                          return (
+                            <BlockStack key={def.id} gap="100">
+                              <Checkbox
+                                label={
+                                  <InlineStack gap="200">
+                                    <Text as="span" fontWeight="bold">{def.name}</Text>
+                                    <Text as="span" tone="subdued">({def.namespace}.{def.key})</Text>
+                                  </InlineStack>
+                                }
+                                checked={isSelected}
+                                onChange={() => toggleFilter(def.key, def.name)}
+                              />
+                              {isSelected && (
+                                <Box paddingInlineStart="600">
+                                  <TextField
+                                    label="Label"
+                                    value={labelValue}
+                                    onChange={(value) => updateLabel(def.key, value)}
+                                    autoComplete="off"
+                                    helpText="This is the label shown in your storefront filters."
+                                  />
+                                </Box>
+                              )}
+                            </BlockStack>
+                          );
+                        })
                       )}
                    </BlockStack>
                 </Box>
