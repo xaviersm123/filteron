@@ -18,6 +18,7 @@ import {
   Filters as PolarisFilters,
   TextField,
   Toast,
+  Frame,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 
@@ -253,142 +254,144 @@ export default function Filters() {
   }, [actionData]);
 
   return (
-    <Page title="Collection Filter Manager" fullWidth>
-      {toastActive && (
-        <Toast
-          content={toastContent}
-          error={toastError}
-          onDismiss={() => setToastActive(false)}
-        />
-      )}
-      <Layout>
-        <Layout.Section variant="oneThird">
-          <Card>
-            <BlockStack gap="400">
-              <Text as="h2" variant="headingMd">Collections</Text>
-              
-              <Box paddingBlockEnd="200">
-                <div style={{ display: 'flex', gap: '8px' }}>
-                    <div style={{ flexGrow: 1 }}>
-                        <PolarisFilters
-                            queryValue={queryValue}
-                            filters={[]}
-                            appliedFilters={[]}
-                            onQueryChange={handleSearchChange}
-                            onQueryClear={handleQueryClear}
-                            onClearAll={handleQueryClear}
-                            hideQueryField={false}
-                        />
-                    </div>
-                    <Button onClick={executeSearch}>Search</Button>
-                </div>
-              </Box>
+    <Frame>
+      <Page title="Collection Filter Manager" fullWidth>
+        {toastActive && (
+          <Toast
+            content={toastContent}
+            error={toastError}
+            onDismiss={() => setToastActive(false)}
+          />
+        )}
+        <Layout>
+          <Layout.Section variant="oneThird">
+            <Card>
+              <BlockStack gap="400">
+                <Text as="h2" variant="headingMd">Collections</Text>
+                
+                <Box paddingBlockEnd="200">
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                      <div style={{ flexGrow: 1 }}>
+                          <PolarisFilters
+                              queryValue={queryValue}
+                              filters={[]}
+                              appliedFilters={[]}
+                              onQueryChange={handleSearchChange}
+                              onQueryClear={handleQueryClear}
+                              onClearAll={handleQueryClear}
+                              hideQueryField={false}
+                          />
+                      </div>
+                      <Button onClick={executeSearch}>Search</Button>
+                  </div>
+                </Box>
 
-              <ResourceList
-                items={collections}
-                renderItem={(item: any) => {
-                  const isSelected = selectedCollection?.id === item.id;
-                  return (
-                    <ResourceItem
-                      id={item.id}
-                      onClick={() => handleCollectionSelect(item)}
-                      accessibilityLabel={`View filters for ${item.title}`}
-                      persistActions
-                    >
-                      <Text as="span" fontWeight={isSelected ? "bold" : "regular"} tone={isSelected ? "success" : undefined}>
-                        {item.title}
-                      </Text>
-                    </ResourceItem>
-                  );
-                }}
-              />
-              
-              <Box padding="400">
-                <InlineStack align="center">
-                    <Pagination
-                    hasPrevious={pageInfo.hasPreviousPage}
-                    onPrevious={() => {
-                        if (pageInfo.hasPreviousPage) handlePagination(pageInfo.startCursor, "before");
-                    }}
-                    hasNext={pageInfo.hasNextPage}
-                    onNext={() => {
-                        if (pageInfo.hasNextPage) handlePagination(pageInfo.endCursor, "after");
-                    }}
-                    />
+                <ResourceList
+                  items={collections}
+                  renderItem={(item: any) => {
+                    const isSelected = selectedCollection?.id === item.id;
+                    return (
+                      <ResourceItem
+                        id={item.id}
+                        onClick={() => handleCollectionSelect(item)}
+                        accessibilityLabel={`View filters for ${item.title}`}
+                        persistActions
+                      >
+                        <Text as="span" fontWeight={isSelected ? "bold" : "regular"} tone={isSelected ? "success" : undefined}>
+                          {item.title}
+                        </Text>
+                      </ResourceItem>
+                    );
+                  }}
+                />
+                
+                <Box padding="400">
+                  <InlineStack align="center">
+                      <Pagination
+                      hasPrevious={pageInfo.hasPreviousPage}
+                      onPrevious={() => {
+                          if (pageInfo.hasPreviousPage) handlePagination(pageInfo.startCursor, "before");
+                      }}
+                      hasNext={pageInfo.hasNextPage}
+                      onNext={() => {
+                          if (pageInfo.hasNextPage) handlePagination(pageInfo.endCursor, "after");
+                      }}
+                      />
+                  </InlineStack>
+                </Box>
+              </BlockStack>
+            </Card>
+          </Layout.Section>
+
+          <Layout.Section>
+            <Card>
+              <BlockStack gap="400">
+                <InlineStack align="space-between">
+                   <Text as="h2" variant="headingMd">
+                    {selectedCollection ? `Filters for: ${selectedCollection.title}` : "Select a collection to edit"}
+                   </Text>
+                   {selectedCollection && (
+                      <Button 
+                        variant="primary" 
+                        onClick={saveConfig} 
+                        loading={isLoading}
+                      >
+                        Save Config
+                      </Button>
+                   )}
                 </InlineStack>
-              </Box>
-            </BlockStack>
-          </Card>
-        </Layout.Section>
 
-        <Layout.Section>
-          <Card>
-            <BlockStack gap="400">
-              <InlineStack align="space-between">
-                 <Text as="h2" variant="headingMd">
-                  {selectedCollection ? `Filters for: ${selectedCollection.title}` : "Select a collection to edit"}
-                 </Text>
-                 {selectedCollection && (
-                    <Button 
-                      variant="primary" 
-                      onClick={saveConfig} 
-                      loading={isLoading}
-                    >
-                      Save Config
-                    </Button>
-                 )}
-              </InlineStack>
+                {selectedCollection ? (
+                  <Box paddingBlockStart="400">
+                     <BlockStack gap="200">
+                        {definitions.length === 0 ? (
+                          <Text as="p" tone="subdued">No product metafield defintions found. Create them in Shopify Admin &gt; Settings &gt; Custom Data.</Text>
+                        ) : (
+                          definitions.map((def: any) => {
+                            const isSelected = Object.prototype.hasOwnProperty.call(selectedFilters, def.key);
+                            const labelValue = selectedFilters[def.key] ?? def.name;
 
-              {selectedCollection ? (
-                <Box paddingBlockStart="400">
-                   <BlockStack gap="200">
-                      {definitions.length === 0 ? (
-                        <Text as="p" tone="subdued">No product metafield defintions found. Create them in Shopify Admin &gt; Settings &gt; Custom Data.</Text>
-                      ) : (
-                        definitions.map((def: any) => {
-                          const isSelected = Object.prototype.hasOwnProperty.call(selectedFilters, def.key);
-                          const labelValue = selectedFilters[def.key] ?? def.name;
-
-                          return (
-                            <BlockStack key={def.id} gap="100">
-                              <Checkbox
-                                label={
-                                  <InlineStack gap="200">
-                                    <Text as="span" fontWeight="bold">{def.name}</Text>
-                                    <Text as="span" tone="subdued">({def.namespace}.{def.key})</Text>
-                                  </InlineStack>
-                                }
-                                checked={isSelected}
-                                onChange={() => toggleFilter(def.key, def.name)}
-                              />
-                              {isSelected && (
-                                <Box paddingInlineStart="600">
-                                  <TextField
-                                    label="Label"
-                                    value={labelValue}
-                                    onChange={(value) => updateLabel(def.key, value)}
-                                    autoComplete="off"
-                                    helpText="This is the label shown in your storefront filters."
-                                  />
-                                </Box>
-                              )}
-                            </BlockStack>
-                          );
-                        })
-                      )}
-                   </BlockStack>
-                </Box>
-              ) : (
-                <Box padding="800">
-                  <BlockStack align="center" inlineAlign="center">
-                    <Text as="p" tone="subdued">Select a collection from the list to configure its filters.</Text>
-                  </BlockStack>
-                </Box>
-              )}
-            </BlockStack>
-          </Card>
-        </Layout.Section>
-      </Layout>
-    </Page>
+                            return (
+                              <BlockStack key={def.id} gap="100">
+                                <Checkbox
+                                  label={
+                                    <InlineStack gap="200">
+                                      <Text as="span" fontWeight="bold">{def.name}</Text>
+                                      <Text as="span" tone="subdued">({def.namespace}.{def.key})</Text>
+                                    </InlineStack>
+                                  }
+                                  checked={isSelected}
+                                  onChange={() => toggleFilter(def.key, def.name)}
+                                />
+                                {isSelected && (
+                                  <Box paddingInlineStart="600">
+                                    <TextField
+                                      label="Label"
+                                      value={labelValue}
+                                      onChange={(value) => updateLabel(def.key, value)}
+                                      autoComplete="off"
+                                      helpText="This is the label shown in your storefront filters."
+                                    />
+                                  </Box>
+                                )}
+                              </BlockStack>
+                            );
+                          })
+                        )}
+                     </BlockStack>
+                  </Box>
+                ) : (
+                  <Box padding="800">
+                    <BlockStack align="center" inlineAlign="center">
+                      <Text as="p" tone="subdued">Select a collection from the list to configure its filters.</Text>
+                    </BlockStack>
+                  </Box>
+                )}
+              </BlockStack>
+            </Card>
+          </Layout.Section>
+        </Layout>
+      </Page>
+    </Frame>
   );
 }
