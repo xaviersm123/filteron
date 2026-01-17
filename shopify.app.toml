@@ -2,7 +2,7 @@
 
 client_id = "c2c8ffbf58a40e05e36aa446f5f27ab5"
 name = "filter-app"
-application_url = "https://example.com"
+application_url = "https://filteron.vercel.app"
 embedded = true
 
 [build]

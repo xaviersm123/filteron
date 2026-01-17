@@ -3,6 +3,10 @@
         "shopify-dev-mcp": {
             "command": "npx",
             "args": ["-y", "@shopify/dev-mcp@latest"]
+        },
+        "vercel-mcp": {
+            "command": "npx",
+            "args": ["-y", "mcp-remote", "https://mcp.vercel.com"]
         }
     }
 }

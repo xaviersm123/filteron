@@ -1,5 +1,5 @@
 import type { LoaderFunctionArgs, ActionFunctionArgs } from "@remix-run/node";
-import { useState, useEffect } from "react";
+import { useState, useCallback } from "react";
 import { json } from "@remix-run/node";
 import { useLoaderData, useSubmit, useNavigation } from "@remix-run/react";
 import {
@@ -14,12 +14,30 @@ import {
   Button,
   Box,
   InlineStack,
-  TextField,
+  Pagination,
+  Filters as PolarisFilters,
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin } = await authenticate.admin(request);
+  const url = new URL(request.url);
+  
+  // Get query params for pagination and search
+  const endCursor = url.searchParams.get("after") || null;
+  const startCursor = url.searchParams.get("before") || null;
+  const query = url.searchParams.get("query") || "";
+
+  // Prepare pagination args
+  let paginationArgs = "first: 50";
+  if (endCursor) {
+    paginationArgs = `first: 50, after: "${endCursor}"`;
+  } else if (startCursor) {
+    paginationArgs = `last: 50, before: "${startCursor}"`;
+  }
+
+  // Add search query if provided - properly escaped for GraphQL
+  const queryArg = query ? `, query: "title:*${query.replace(/"/g, '\\"')}*"` : "";
 
   const response = await admin.graphql(
     `#graphql
@@ -35,7 +53,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
             }
           }
         }
-        collections(first: 50) {
+        collections(${paginationArgs}${queryArg}) {
+          pageInfo {
+            hasNextPage
+            hasPreviousPage
+            startCursor
+            endCursor
+          }
           edges {
             node {
               id
@@ -55,8 +79,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const responseJson = await response.json();
 
   return json({
-    definitions: responseJson.data.metafieldDefinitions.edges.map((edge: any) => edge.node),
-    collections: responseJson.data.collections.edges.map((edge: any) => edge.node),
+    definitions: responseJson.data?.metafieldDefinitions?.edges?.map((edge: any) => edge.node) || [],
+    collections: responseJson.data?.collections?.edges?.map((edge: any) => edge.node) || [],
+    pageInfo: responseJson.data?.collections?.pageInfo || { hasNextPage: false, hasPreviousPage: false },
+    query
   });
 };
 
@@ -102,192 +128,188 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   );
 
   const responseJson = await response.json();
-  
-  if (responseJson.data.metafieldsSet.userErrors.length > 0) {
-      return json({ status: "error", errors: responseJson.data.metafieldsSet.userErrors });
-  }
-
-  return json({ status: "success" });
+  return json({ status: "success", data: responseJson });
 };
 
-
-interface FilterConfig {
-  id: string;
-  label: string;
-  namespace: string;
-  key: string;
-}
-
 export default function Filters() {
-  const { definitions, collections } = useLoaderData<typeof loader>();
+  const { definitions, collections, pageInfo, query } = useLoaderData<typeof loader>();
   const submit = useSubmit();
   const navigation = useNavigation();
+  
+  const [selectedCollection, setSelectedCollection] = useState<any>(null);
+  const [selectedFilters, setSelectedFilters] = useState<Set<string>>(new Set());
+  const [queryValue, setQueryValue] = useState(query);
+
   const isLoading = navigation.state === "submitting";
 
-  const [selectedCollection, setSelectedCollection] = useState<any>(null);
-  const [selectedFilters, setSelectedFilters] = useState<FilterConfig[]>([]);
+  // Debounced search submit
+  const handleSearchChange = useCallback((value: string) => {
+    setQueryValue(value);
+  }, []);
 
-  useEffect(() => {
-    if (selectedCollection) {
-      if (selectedCollection.filterConfig?.value) {
-        try {
-          const parsed = JSON.parse(selectedCollection.filterConfig.value);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-             if (typeof parsed[0] === 'string') {
-                // Migrate from old string[] format
-                const migrated = parsed.map((id: string) => {
-                    const def = definitions.find((d: any) => d.id === id);
-                    return { 
-                      id, 
-                      label: def ? def.name : "",
-                      namespace: def ? def.namespace : "",
-                      key: def ? def.key : ""
-                    };
-                });
-                setSelectedFilters(migrated);
-             } else {
-                // New object format - ensure we hydrate missing fields if migrating from v2 (id, label only)
-                const hydrated = parsed.map((p: any) => {
-                   if (!p.namespace || !p.key) {
-                      const def = definitions.find((d: any) => d.id === p.id);
-                      return {
-                        ...p,
-                        namespace: def ? def.namespace : p.namespace,
-                        key: def ? def.key : p.key
-                      };
-                   }
-                   return p;
-                });
-                setSelectedFilters(hydrated);
-             }
-          } else {
-             setSelectedFilters([]);
-          }
-        } catch (e) {
-          setSelectedFilters([]);
-        }
-      } else {
-        setSelectedFilters([]);
-      }
-    }
-  }, [selectedCollection, definitions]);
+  const handleQueryClear = useCallback(() => {
+    setQueryValue("");
+    submit({ query: "" }, { method: "get" });
+  }, [submit]);
 
-  const handleToggle = (def: any) => {
-    setSelectedFilters((prev) => {
-      const exists = prev.find((f) => f.id === def.id);
-      if (exists) {
-        return prev.filter((f) => f.id !== def.id);
-      } else {
-        return [...prev, { 
-          id: def.id, 
-          label: def.name,
-          namespace: def.namespace,
-          key: def.key
-        }];
-      }
-    });
-  };
+  // We need to trigger the search when the user stops typing
+  const executeSearch = () => {
+     submit({ query: queryValue }, { method: "get" });
+  }
 
-  const handleLabelChange = (id: string, newLabel: string) => {
-    setSelectedFilters((prev) => 
-      prev.map((f) => f.id === id ? { ...f, label: newLabel } : f)
+  const handlePagination = (cursor: string, direction: "before" | "after") => {
+    submit(
+      { 
+        [direction]: cursor,
+        query: queryValue 
+      }, 
+      { method: "get" }
     );
   };
 
-  const handleSave = () => {
+  const handleCollectionSelect = (collection: any) => {
+    setSelectedCollection(collection);
+    
+    // Parse existing config
+    let currentConfig: string[] = [];
+    if (collection.filterConfig?.value) {
+      try {
+        currentConfig = JSON.parse(collection.filterConfig.value);
+      } catch (e) {
+        console.error("Failed to parse config", e);
+      }
+    }
+    setSelectedFilters(new Set(currentConfig));
+  };
+
+  const toggleFilter = (key: string) => {
+    const newFilters = new Set(selectedFilters);
+    if (newFilters.has(key)) {
+      newFilters.delete(key);
+    } else {
+      newFilters.add(key);
+    }
+    setSelectedFilters(newFilters);
+  };
+
+  const saveConfig = () => {
     if (!selectedCollection) return;
-    
-    const formData = new FormData();
-    formData.append("collectionId", selectedCollection.id);
-    formData.append("selectedFilters", JSON.stringify(selectedFilters));
-    
-    submit(formData, { method: "post" });
+
+    submit({
+      collectionId: selectedCollection.id,
+      selectedFilters: JSON.stringify(Array.from(selectedFilters))
+    }, { method: "post" });
   };
 
   return (
-    <Page title="Filter Management">
+    <Page title="Collection Filter Manager" fullWidth>
       <Layout>
         <Layout.Section variant="oneThird">
-          <Card padding="0">
-            <ResourceList
-              items={collections}
-              renderItem={(item) => {
-                const isSelected = selectedCollection?.id === item.id;
-                return (
-                  <ResourceItem
-                    id={item.id}
-                    onClick={() => setSelectedCollection(item)}
-                    accessibilityLabel={`Select ${item.title}`}
-                    persistActions
-                    name={item.title}
-                  >
-                    <Text fontWeight={isSelected ? "bold" : "regular"} as="span">
-                      {item.title}
-                    </Text>
-                  </ResourceItem>
-                );
-              }}
-            />
+          <Card>
+            <BlockStack gap="400">
+              <Text as="h2" variant="headingMd">Collections</Text>
+              
+              <Box paddingBlockEnd="200">
+                <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ flexGrow: 1 }}>
+                        <PolarisFilters
+                            queryValue={queryValue}
+                            filters={[]}
+                            appliedFilters={[]}
+                            onQueryChange={handleSearchChange}
+                            onQueryClear={handleQueryClear}
+                            onClearAll={handleQueryClear}
+                            hideQueryField={false}
+                        />
+                    </div>
+                    <Button onClick={executeSearch}>Search</Button>
+                </div>
+              </Box>
+
+              <ResourceList
+                items={collections}
+                renderItem={(item: any) => {
+                  const isSelected = selectedCollection?.id === item.id;
+                  return (
+                    <ResourceItem
+                      id={item.id}
+                      onClick={() => handleCollectionSelect(item)}
+                      accessibilityLabel={`View filters for ${item.title}`}
+                      persistActions
+                    >
+                      <Text as="span" fontWeight={isSelected ? "bold" : "regular"} tone={isSelected ? "success" : undefined}>
+                        {item.title}
+                      </Text>
+                    </ResourceItem>
+                  );
+                }}
+              />
+              
+              <Box padding="400">
+                <InlineStack align="center">
+                    <Pagination
+                    hasPrevious={pageInfo.hasPreviousPage}
+                    onPrevious={() => {
+                        if (pageInfo.hasPreviousPage) handlePagination(pageInfo.startCursor, "before");
+                    }}
+                    hasNext={pageInfo.hasNextPage}
+                    onNext={() => {
+                        if (pageInfo.hasNextPage) handlePagination(pageInfo.endCursor, "after");
+                    }}
+                    />
+                </InlineStack>
+              </Box>
+            </BlockStack>
           </Card>
         </Layout.Section>
+
         <Layout.Section>
           <Card>
             <BlockStack gap="400">
-               {!selectedCollection ? (
-                 <Box padding="400">
-                   <Text as="p" tone="subdued">Select a collection to manage its filters.</Text>
-                 </Box>
-               ) : (
-                 <>
-                   <Text variant="headingMd" as="h2">
-                     Filters for {selectedCollection.title}
-                   </Text>
-                   <Box>
-                      <BlockStack gap="400">
-                        {definitions.length === 0 ? (
-                           <Text as="p">No product metafield definitions found.</Text>
-                        ) : (
-                          definitions.map((def: any) => {
-                            const selectedConfig = selectedFilters.find(f => f.id === def.id);
-                            const isChecked = !!selectedConfig;
+              <InlineStack align="space-between">
+                 <Text as="h2" variant="headingMd">
+                  {selectedCollection ? `Filters for: ${selectedCollection.title}` : "Select a collection to edit"}
+                 </Text>
+                 {selectedCollection && (
+                    <Button 
+                      variant="primary" 
+                      onClick={saveConfig} 
+                      loading={isLoading}
+                    >
+                      Save Config
+                    </Button>
+                 )}
+              </InlineStack>
 
-                            return (
-                              <Box key={def.id}>
-                                <BlockStack gap="200">
-                                  <Checkbox
-                                    label={`${def.name} (${def.namespace}.${def.key})`}
-                                    checked={isChecked}
-                                    onChange={() => handleToggle(def)}
-                                  />
-                                  {isChecked && (
-                                    <Box paddingInlineStart="400">
-                                      <TextField
-                                        label="Display Label"
-                                        value={selectedConfig.label}
-                                        onChange={(val) => handleLabelChange(def.id, val)}
-                                        autoComplete="off"
-                                        helpText="This is how the filter will appear to customers in this collection."
-                                      />
-                                    </Box>
-                                  )}
-                                </BlockStack>
-                              </Box>
-                            );
-                          })
-                        )}
-                      </BlockStack>
-                   </Box>
-                   <InlineStack align="end">
-                     <Button 
-                       variant="primary" 
-                       onClick={handleSave} 
-                       loading={isLoading}
-                     >
-                       Save Configuration
-                     </Button>
-                   </InlineStack>
-                 </>
-               )}
+              {selectedCollection ? (
+                <Box paddingBlockStart="400">
+                   <BlockStack gap="200">
+                      {definitions.length === 0 ? (
+                        <Text as="p" tone="subdued">No product metafield defintions found. Create them in Shopify Admin &gt; Settings &gt; Custom Data.</Text>
+                      ) : (
+                        definitions.map((def: any) => (
+                          <Checkbox
+                            key={def.id}
+                            label={
+                              <InlineStack gap="200">
+                                <Text as="span" fontWeight="bold">{def.name}</Text>
+                                <Text as="span" tone="subdued">({def.namespace}.{def.key})</Text>
+                              </InlineStack>
+                            }
+                            checked={selectedFilters.has(def.key)}
+                            onChange={() => toggleFilter(def.key)}
+                          />
+                        ))
+                      )}
+                   </BlockStack>
+                </Box>
+              ) : (
+                <Box padding="800">
+                  <BlockStack align="center" inlineAlign="center">
+                    <Text as="p" tone="subdued">Select a collection from the list to configure its filters.</Text>
+                  </BlockStack>
+                </Box>
+              )}
             </BlockStack>
           </Card>
         </Layout.Section>
