@@ -22,6 +22,15 @@ import {
 } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 
+const PRODUCT_TYPE_KEY = "product_type";
+const PRODUCT_TYPE_DEFINITION = {
+  id: "product_type",
+  name: "Product Type",
+  key: PRODUCT_TYPE_KEY,
+  namespace: "custom",
+  description: "Built-in Shopify product type",
+};
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin } = await authenticate.admin(request);
   const url = new URL(request.url);
@@ -81,8 +90,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const responseJson = await response.json();
 
+  const definitionsFromApi =
+    responseJson.data?.metafieldDefinitions?.edges?.map((edge: any) => edge.node) || [];
+  const hasProductType = definitionsFromApi.some(
+    (def: any) => def.key === PRODUCT_TYPE_KEY && def.namespace === "custom"
+  );
+  const definitions = hasProductType
+    ? definitionsFromApi
+    : [...definitionsFromApi, PRODUCT_TYPE_DEFINITION];
+
   return json({
-    definitions: responseJson.data?.metafieldDefinitions?.edges?.map((edge: any) => edge.node) || [],
+    definitions,
     collections: responseJson.data?.collections?.edges?.map((edge: any) => edge.node) || [],
     pageInfo: responseJson.data?.collections?.pageInfo || { hasNextPage: false, hasPreviousPage: false },
     query
@@ -200,21 +218,32 @@ export default function Filters() {
     }
 
     const nextFilters: Record<string, string> = {};
+    const normalizeKey = (key: string) =>
+      key === "custom.product_type" ? PRODUCT_TYPE_KEY : key;
+
     if (Array.isArray(currentConfig)) {
       currentConfig.forEach((item) => {
         if (typeof item === "string") {
-          nextFilters[item] = (definitionByKey.get(item) ?? String(item)) as string;
+          const normalizedKey = normalizeKey(item);
+          nextFilters[normalizedKey] =
+            (definitionByKey.get(normalizedKey) ?? String(item)) as string;
         } else if (item?.key) {
-          nextFilters[item.key] =
-            item.label || definitionByKey.get(item.key) || String(item.key);
+          const normalizedKey = normalizeKey(item.key);
+          nextFilters[normalizedKey] =
+            item.label || definitionByKey.get(normalizedKey) || String(item.key);
         }
       });
+    }
+
+    if (!nextFilters[PRODUCT_TYPE_KEY]) {
+      nextFilters[PRODUCT_TYPE_KEY] = PRODUCT_TYPE_DEFINITION.name;
     }
 
     setSelectedFilters(nextFilters);
   };
 
   const toggleFilter = (key: string, defaultLabel: string) => {
+    if (key === PRODUCT_TYPE_KEY) return;
     const nextFilters = { ...selectedFilters };
     if (Object.prototype.hasOwnProperty.call(nextFilters, key)) {
       delete nextFilters[key];
@@ -238,6 +267,13 @@ export default function Filters() {
       key,
       label: label || definitionByKey.get(key) || key,
     }));
+
+    if (!payload.some((item) => item.key === PRODUCT_TYPE_KEY)) {
+      payload.push({
+        key: PRODUCT_TYPE_KEY,
+        label: PRODUCT_TYPE_DEFINITION.name,
+      });
+    }
 
     submit({
       collectionId: selectedCollection.id,
@@ -348,7 +384,10 @@ export default function Filters() {
                           <Text as="p" tone="subdued">No product metafield defintions found. Create them in Shopify Admin &gt; Settings &gt; Custom Data.</Text>
                         ) : (
                           definitions.map((def: any) => {
-                            const isSelected = Object.prototype.hasOwnProperty.call(selectedFilters, def.key);
+                            const isProductType =
+                              def.namespace === "custom" && def.key === PRODUCT_TYPE_KEY;
+                            const isSelected =
+                              isProductType || Object.prototype.hasOwnProperty.call(selectedFilters, def.key);
                             const labelValue = selectedFilters[def.key] ?? def.name;
 
                             return (
@@ -361,6 +400,7 @@ export default function Filters() {
                                     </InlineStack>
                                   }
                                   checked={isSelected}
+                                  disabled={isProductType}
                                   onChange={() => toggleFilter(def.key, def.name)}
                                 />
                                 {isSelected && (
